@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Emotion Chat (Text + Audio + Memory)</title>
+  <style>
+    body {
+      font-family: system-ui, sans-serif;
+      background: #f3f4f6;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      padding: 20px;
+    }
+
+    .chat-container {
+      width: 100%;
+      max-width: 700px;
+      background: #ffffff;
+      border-radius: 16px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.08);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .chat-header {
+      padding: 12px 16px;
+      background: #111827;
+      color: #f9fafb;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .chat-header h1 {
+      margin: 0;
+      font-size: 16px;
+    }
+
+    .chat-header span {
+      font-size: 12px;
+      opacity: 0.7;
+    }
+
+    .messages {
+      padding: 16px;
+      height: 420px;
+      overflow-y: auto;
+      background: #f9fafb;
+    }
+
+    .message {
+      margin-bottom: 10px;
+      max-width: 80%;
+      padding: 10px 12px;
+      border-radius: 12px;
+      font-size: 14px;
+      line-height: 1.4;
+      position: relative;
+      word-wrap: break-word;
+      white-space: pre-wrap;
+    }
+
+    .message.user {
+      margin-left: auto;
+      background: #2563eb;
+      color: #ffffff;
+      border-bottom-right-radius: 2px;
+    }
+
+    .message.bot {
+      margin-right: auto;
+      background: #ffffff;
+      border: 1px solid #e5e7eb;
+      border-bottom-left-radius: 2px;
+    }
+
+    .emotion-tag {
+      display: inline-block;
+      margin-top: 4px;
+      font-size: 11px;
+      padding: 2px 6px;
+      border-radius: 999px;
+      background: #e5e7eb;
+      color: #374151;
+    }
+
+    .input-area {
+      display: flex;
+      flex-direction: column;
+      padding: 10px 12px;
+      border-top: 1px solid #e5e7eb;
+      gap: 8px;
+      background: #ffffff;
+    }
+
+    .text-row {
+      display: flex;
+      gap: 8px;
+    }
+
+    input[type="text"] {
+      flex: 1;
+      padding: 8px 10px;
+      border-radius: 999px;
+      border: 1px solid #d1d5db;
+      font-size: 14px;
+      outline: none;
+    }
+
+    input[type="text"]:focus {
+      border-color: #2563eb;
+      box-shadow: 0 0 0 1px rgba(37,99,235,0.2);
+    }
+
+    button {
+      border-radius: 999px;
+      border: none;
+      padding: 8px 14px;
+      font-size: 13px;
+      cursor: pointer;
+      background: #111827;
+      color: #f9fafb;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    button.secondary {
+      background: #e5e7eb;
+      color: #111827;
+    }
+
+    button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    .status-bar {
+      font-size: 12px;
+      color: #6b7280;
+      padding: 4px 12px 10px 12px;
+      display: flex;
+      justify-content: space-between;
+      background: #ffffff;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: #10b981;
+      display: inline-block;
+      margin-right: 4px;
+    }
+  </style>
+</head>
+<body>
+  <div class="chat-container">
+    <div class="chat-header">
+      <h1>Emotion Chatbot</h1>
+      <span>Text + Audio · late fusion · memory</span>
+    </div>
+
+    <div id="messages" class="messages"></div>
+
+    <div class="status-bar">
+      <div><span class="status-dot"></span><span id="status-text">Idle</span></div>
+      <div style="font-size: 11px;">Session memory + multimodal enabled</div>
+    </div>
+
+    <div class="input-area">
+      <div class="text-row">
+        <input id="text-input" type="text" placeholder="Say something..." />
+        <button id="send-btn">Send</button>
+      </div>
+      <div class="text-row">
+        <button id="record-btn" class="secondary">🎙️ Start recording</button>
+        <button id="stop-btn" class="secondary" disabled>⏹ Stop</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const API_BASE = "http://localhost:8000";
+
+    // ---------- Session ID for memory ----------
+    let sessionId = localStorage.getItem("emotion_chat_session_id");
+    if (!sessionId) {
+      sessionId = "sess_" + Math.random().toString(36).slice(2);
+      localStorage.setItem("emotion_chat_session_id", sessionId);
+    }
+
+    const messagesEl = document.getElementById("messages");
+    const textInput = document.getElementById("text-input");
+    const sendBtn = document.getElementById("send-btn");
+    const statusText = document.getElementById("status-text");
+    const recordBtn = document.getElementById("record-btn");
+    const stopBtn = document.getElementById("stop-btn");
+
+    let mediaRecorder = null;
+    let audioChunks = [];
+    let currentAudioBlob = null;
+
+    function addMessage(content, role = "bot", emotion = null, extra = {}) {
+      const div = document.createElement("div");
+      div.className = `message ${role}`;
+      div.innerHTML = content;
+
+      if (emotion && role === "bot") {
+        const tag = document.createElement("div");
+        tag.className = "emotion-tag";
+        let label = `Fused: ${emotion}`;
+        if (extra.textEmotion || extra.audioEmotion) {
+          label += ` (text: ${extra.textEmotion || "N/A"}, audio: ${extra.audioEmotion || "N/A"})`;
+        }
+        tag.textContent = label;
+        div.appendChild(tag);
+      }
+
+      messagesEl.appendChild(div);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    async function sendMessage() {
+      const text = textInput.value.trim();
+      if (!text && !currentAudioBlob) return;
+
+      if (text) {
+        addMessage(text, "user");
+      } else {
+        addMessage("🎙️ (Audio-only message)", "user");
+      }
+
+      textInput.value = "";
+      textInput.focus();
+
+      statusText.textContent = "Analyzing emotion...";
+
+      try {
+        const formData = new FormData();
+        formData.append("text", text || "(no text, audio only)");
+        formData.append("session_id", sessionId);
+        if (currentAudioBlob) {
+          formData.append("file", currentAudioBlob, "recording.webm");
+        }
+
+        const res = await fetch(`${API_BASE}/api/multimodal`, {
+          method: "POST",
+          body: formData,
+        });
+
+        if (!res.ok) {
+          const err = await res.text();
+          console.error("Backend error:", err);
+          throw new Error(err || "Request failed");
+        }
+
+        const data = await res.json();
+        console.log("API response:", data);
+
+        const reply = data.reply || "(no reply)";
+        const fused = data.fused_emotion || "unknown";
+        const textEmotion = data.text_emotion || null;
+        const audioEmotion = data.audio_emotion || null;
+
+        addMessage(reply, "bot", fused, {
+          textEmotion,
+          audioEmotion,
+        });
+      } catch (err) {
+        console.error(err);
+        addMessage("Oops, something went wrong with the API.", "bot");
+      } finally {
+        statusText.textContent = "Idle";
+        currentAudioBlob = null; // clear used audio
+      }
+    }
+
+    sendBtn.addEventListener("click", sendMessage);
+    textInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        sendMessage();
+      }
+    });
+
+    // ---------- Audio recording ----------
+
+    recordBtn.addEventListener("click", async () => {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        alert("getUserMedia not supported in this browser.");
+        return;
+      }
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaRecorder = new MediaRecorder(stream);
+        audioChunks = [];
+
+        mediaRecorder.ondataavailable = (e) => {
+          if (e.data.size > 0) {
+            audioChunks.push(e.data);
+          }
+        };
+
+        mediaRecorder.onstop = () => {
+          currentAudioBlob = new Blob(audioChunks, { type: "audio/webm" });
+          statusText.textContent = "Audio recorded (will be sent with next message).";
+        };
+
+        mediaRecorder.start();
+        statusText.textContent = "Recording... speak now";
+        recordBtn.disabled = true;
+        stopBtn.disabled = false;
+      } catch (err) {
+        console.error(err);
+        alert("Failed to access microphone.");
+      }
+    });
+
+    stopBtn.addEventListener("click", () => {
+      if (mediaRecorder && mediaRecorder.state !== "inactive") {
+        mediaRecorder.stop();
+        recordBtn.disabled = false;
+        stopBtn.disabled = true;
+        statusText.textContent = "Processing audio...";
+      }
+    });
+
+    // Greet once
+    addMessage("Hi! 👋 I support text + audio now. If you record your voice and send a message, I’ll fuse text and audio emotions and remember how you felt over time.", "bot");
+  </script>
+</body>
+</html>

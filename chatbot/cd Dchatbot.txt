@@ -1,0 +1,4 @@
+cd D:\chatbot
+D:\chatbot\venv\Scripts\python.exe -m pip show python-multipart  # just to be sure it's there
+cd backend
+D:\chatbot\venv\Scripts\python.exe main.py
